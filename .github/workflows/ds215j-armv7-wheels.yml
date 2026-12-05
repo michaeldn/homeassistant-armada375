@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'push' && '["pillow","bluetooth"]' || '["core","pillow","transitive","bluetooth"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && '["crypto"]' || '["core","pillow","transitive","bluetooth","crypto"]') }}
     env:
       WHEEL_GROUP: ${{ matrix.group }}
     steps:
@@ -51,6 +51,11 @@ jobs:
           elif os.environ["WHEEL_GROUP"] == "bluetooth":
               requirements = "dbus-fast==5.0.22"
               depends = ""
+          elif os.environ["WHEEL_GROUP"] == "crypto":
+              requirements = "cryptography==50.0.2"
+              depends = "cross/openssl3 cross/libffi"
+              source = source.replace("include ../../mk/spksrc.spk-meta.mk",
+                  "ENV += OPENSSL_DIR=/spksrc/spk/homeassistant/work-armv7-7.1/install/var/packages/homeassistant/target PKG_CONFIG_ALLOW_CROSS=1\ninclude ../../mk/spksrc.spk-meta.mk")
           else:
               requirements = "cffi==2.0.0 pycares==5.2.1 PyNaCl==1.6.2"
               depends = "cross/c-ares-latest cross/libsodium cross/libffi"
@@ -121,6 +126,8 @@ jobs:
               expected = {"cffi": "2.0.0", "pycares": "5.2.1", "pynacl": "1.6.2"}
           elif os.environ["WHEEL_GROUP"] == "bluetooth":
               expected = {"dbus_fast": "5.0.22"}
+          elif os.environ["WHEEL_GROUP"] == "crypto":
+              expected = {"cryptography": "50.0.2"}
           found = set()
           # Custom Python recipes can stage into a different install prefix.
           # Prefer the staged retagged wheel, then the actual cross-built wheel.
