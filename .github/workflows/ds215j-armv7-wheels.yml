@@ -1,0 +1,159 @@
+name: Build DS215j ARMv7 wheels
+run-name: DS215j Python 3.14.10 wheels
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [core, pillow]
+    env:
+      WHEEL_GROUP: ${{ matrix.group }}
+    steps:
+      - name: Check out fork
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare an isolated wheel build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp spk/homeassistant/Makefile spk/homeassistant/Makefile.upstream
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          path = pathlib.Path("spk/homeassistant/Makefile")
+          source = path.read_text()
+          source = re.sub(r"^SPK_VERS\s*=.*$", "SPK_VERS = 2026.11.3", source, flags=re.M)
+          source = re.sub(r"^REQUIRED_MIN_DSM\s*=.*$", "REQUIRED_MIN_DSM = 7.1", source, flags=re.M)
+          source = re.sub(r"^UNSUPPORTED_ARCHS\s*=.*$", "UNSUPPORTED_ARCHS =", source, flags=re.M)
+          source = re.sub(r"^DEPENDS\s*\+?=.*\n", "", source, flags=re.M)
+          if os.environ["WHEEL_GROUP"] == "core":
+              requirements = "ciso8601==2.3.3 lru_dict==1.4.1 PyYAML==6.0.3 fnv-hash-fast==2.0.3 bcrypt==5.0.0"
+              depends = "cross/libyaml"
+          else:
+              requirements = ""
+              depends = "python/pillow"
+          source = re.sub(r"^WHEELS\s*=.*$", f"WHEELS = {requirements}\nDEPENDS = {depends}", source, flags=re.M)
+          path.write_text(source)
+          assert "PYTHON_PACKAGE = python314" in source
+          assert "PKG_VERS = 3.14.10" in pathlib.Path("cross/python314/Makefile").read_text()
+          assert "TC_GLIBC = 2.26" in pathlib.Path("toolchain/syno-armv7-7.1/Makefile").read_text()
+          assert "TC_DIST = armada38x-gcc850_glibc226_hard-GPL" in pathlib.Path("toolchain/syno-armv7-7.1/Makefile").read_text()
+          if os.environ["WHEEL_GROUP"] == "pillow":
+              assert "PKG_VERS = 13.0.0" in pathlib.Path("python/pillow/Makefile").read_text()
+          PY
+          mkdir -p build-output
+
+      - name: Compile using the SynoCommunity DSM 7.1 toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 \
+            -v "$PWD:/spksrc" -w /spksrc \
+            --entrypoint /bin/bash ghcr.io/synocommunity/spksrc:latest \
+            -ec 'make setup && make -C spk/homeassistant arch-armv7-7.1' \
+            2>&1 | tee build-output/build.log
+
+      - name: Collect expected wheels and runtime libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, re, shutil
+          root = pathlib.Path("spk/homeassistant/work-armv7-7.1/install/var/packages/homeassistant/target")
+          output = pathlib.Path("build-output")
+          wheel_dir = output / "wheels"
+          library_dir = output / "runtime-libs"
+          wheel_dir.mkdir(exist_ok=True)
+          library_dir.mkdir(exist_ok=True)
+          expected = {"ciso8601": "2.3.3", "lru_dict": "1.4.1", "pyyaml": "6.0.3",
+                      "fnv_hash_fast": "2.0.3", "bcrypt": "5.0.0"}
+          if os.environ["WHEEL_GROUP"] == "pillow":
+              expected = {"pillow": "13.0.0"}
+          found = set()
+          for wheel in (root / "share/wheelhouse").glob("*.whl"):
+              name, version, *_ = wheel.name.split("-")
+              name = name.lower()
+              if expected.get(name) == version:
+                  if not (wheel.name.endswith("-linux_armv7l.whl") or wheel.name.endswith("-none-any.whl")):
+                      raise SystemExit(f"Unexpected platform tag: {wheel.name}")
+                  shutil.copy2(wheel, wheel_dir / wheel.name)
+                  found.add(name)
+          if missing := set(expected) - found:
+              raise SystemExit(f"Expected wheels not staged: {sorted(missing)}")
+          # Standalone wheels can link to libraries built into the temporary SPK.
+          # Supply their real files (including SONAME aliases), not broken symlinks.
+          for lib in (root / "lib").glob("*.so*"):
+              if lib.is_file():
+                  shutil.copyfile(lib, library_dir / lib.name)
+          PY
+
+      - name: Validate ARM ELF and glibc symbol requirements
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | tee build-output/validation.txt
+          import pathlib, re, struct, subprocess, tempfile, zipfile
+          root = pathlib.Path("build-output")
+          def check(path, description):
+              with path.open("rb") as f:
+                  header = f.read(52)
+              if header[:4] != b"\x7fELF":
+                  raise RuntimeError(f"Not ELF: {description}")
+              if header[4:6] != bytes([1, 1]) or struct.unpack_from("<H", header, 18)[0] != 40:
+                  raise RuntimeError(f"Not 32-bit little-endian ARM: {description}")
+              flags = struct.unpack_from("<I", header, 36)[0]
+              if flags & 0x200:
+                  raise RuntimeError(f"Soft-float ELF: {description}")
+              report = subprocess.check_output(["readelf", "--version-info", str(path)], text=True)
+              required = {tuple(map(int, v.split("."))) for v in re.findall(r"\bGLIBC_([0-9]+(?:\.[0-9]+)+)\b", report)}
+              if any(v > (2, 26) for v in required):
+                  raise RuntimeError(f"glibc newer than 2.26: {description} {sorted(required)}")
+              print(f"PASS {description} flags={flags:#x} glibc={sorted(required)}")
+          for wheel in sorted((root / "wheels").glob("*.whl")):
+              print(wheel.name)
+              with zipfile.ZipFile(wheel) as z, tempfile.TemporaryDirectory() as temp:
+                  for i, member in enumerate(z.infolist()):
+                      if re.search(r"\.so(?:\.[0-9]+)*$", member.filename):
+                          path = pathlib.Path(temp) / str(i)
+                          path.write_bytes(z.read(member))
+                          check(path, f"{wheel.name}:{member.filename}")
+          for lib in sorted((root / "runtime-libs").glob("*.so*")):
+              if lib.open("rb").read(4) == b"\x7fELF":
+                  check(lib, lib.name)
+          print("Static validation passed. On-device import and functional tests are still required.")
+          PY
+          (cd build-output && find wheels runtime-libs -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+
+      - name: Upload candidate wheels for NAS testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: ds215j-python314-${{ matrix.group }}
+          path: |
+            build-output/wheels/
+            build-output/runtime-libs/
+            build-output/validation.txt
+            build-output/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ds215j-build-log-${{ matrix.group }}
+          path: build-output/build.log
+          if-no-files-found: warn
+          retention-days: 14
