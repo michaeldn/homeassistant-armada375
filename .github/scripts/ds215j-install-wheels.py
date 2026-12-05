@@ -51,7 +51,7 @@ for group in groups:
                     continue
                 tag = line[5:].strip()
                 parts = tag.rsplit("-", 1)
-                if parts[1] in ("linux_arm_unknown_linux_gnueabi", "linux_arm_unknown_linux_gnueabihf"):
+                if parts[1] in ("linux_arm_unknown_linux_gnueabi", "linux_arm_unknown_linux_gnueabihf", "arm_unknown_linux_gnueabi", "arm_unknown_linux_gnueabihf"):
                     tag = parts[0] + "-linux_armv7l"
                     lines[i] = "Tag: " + tag + "\n"
                     changed = True
