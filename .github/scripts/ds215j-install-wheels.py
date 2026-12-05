@@ -20,7 +20,7 @@ if sys.prefix == sys.base_prefix or sys.version_info[:2] != (3, 14) or os.uname(
 supported = set(sys_tags())
 fixed = base / "corrected"
 fixed.mkdir(parents=True, exist_ok=True)
-known_groups = ("core", "transitive", "pillow", "bluetooth", "crypto", "psutil", "grpcio")
+known_groups = ("core", "transitive", "pillow", "bluetooth", "crypto", "psutil", "grpcio", "regex")
 groups = tuple(sys.argv[1:]) or known_groups
 if any(group not in known_groups for group in groups):
     raise SystemExit(f"Groups must be selected from {known_groups}")
