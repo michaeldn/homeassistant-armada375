@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'push' && '["grpcio"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio","regex"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && '["regex"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio","regex"]') }}
     env:
       WHEEL_GROUP: ${{ matrix.group }}
     steps:
@@ -54,6 +54,42 @@ jobs:
           elif os.environ["WHEEL_GROUP"] == "regex":
               requirements = "regex==2025.10.22"
               depends = ""
+              # The previous sdist build silently omitted the mandatory C extension.
+              # Declare it explicitly in setuptools' supported pyproject format.
+              import hashlib
+              import io
+              import json
+              import tarfile
+              import urllib.request
+              with urllib.request.urlopen("https://pypi.org/pypi/regex/2025.10.22/json", timeout=120) as response:
+                  release = json.load(response)
+              sdist = next(item for item in release["urls"] if item["packagetype"] == "sdist")
+              with urllib.request.urlopen(sdist["url"], timeout=120) as response:
+                  archive = response.read()
+              assert hashlib.sha256(archive).hexdigest() == sdist["digests"]["sha256"]
+              patched = pathlib.Path("ci-regex/regex-2025.10.22.tar.gz")
+              patched.parent.mkdir()
+              with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as src, tarfile.open(patched, "w:gz") as out:
+                  names = src.getnames()
+                  assert any(n.endswith("/src/_regex.c") for n in names)
+                  assert any(n.endswith("/src/_regex_unicode.c") for n in names)
+                  changes = 0
+                  for member in src.getmembers():
+                      if member.isfile() and member.name.endswith("/pyproject.toml"):
+                          original = src.extractfile(member).read()
+                          assert b"[[tool.setuptools.ext-modules]]" not in original
+                          data = original + b'\n[[tool.setuptools.ext-modules]]\nname = "regex._regex"\nsources = ["src/_regex.c", "src/_regex_unicode.c"]\n'
+                          member.size = len(data)
+                          out.addfile(member, io.BytesIO(data))
+                          changes += 1
+                      else:
+                          out.addfile(member, src.extractfile(member) if member.isfile() else None)
+                  assert changes == 1
+              compile_rules = pathlib.Path("mk/spksrc.wheel/compile.mk")
+              original = compile_rules.read_text()
+              assert original.count("$(REQUIREMENT)") == 2
+              compile_rules.write_text(original.replace("$(REQUIREMENT)",
+                  "$(if $(filter regex,$(WHEEL_NAME)),/spksrc/ci-regex/regex-2025.10.22.tar.gz,$(REQUIREMENT))"))
           elif os.environ["WHEEL_GROUP"] == "psutil":
               requirements = "psutil==6.0.0"
               depends = ""
@@ -191,7 +227,7 @@ jobs:
                   filename = wheel.name
                   if filename.endswith("-linux_arm_unknown_linux_gnueabi.whl"):
                       filename = filename.replace("-linux_arm_unknown_linux_gnueabi.whl", "-linux_armv7l.whl")
-                  if not (filename.endswith("-linux_armv7l.whl") or filename.endswith("-none-any.whl")):
+                  if not filename.endswith("-linux_armv7l.whl"):
                       raise SystemExit(f"Unexpected platform tag: {wheel.name}")
                   print(f"Collect {wheel} -> {filename}")
                   shutil.copy2(wheel, wheel_dir / filename)
@@ -230,6 +266,10 @@ jobs:
           for wheel in sorted((root / "wheels").glob("*.whl")):
               print(wheel.name)
               with zipfile.ZipFile(wheel) as z, tempfile.TemporaryDirectory() as temp:
+                  if not any(re.search(r"\.so(?:\.[0-9]+)*$", member.filename) for member in z.infolist()):
+                      raise RuntimeError(f"Native extension missing: {wheel.name}")
+                  if wheel.name.startswith("regex-") and not any(re.match(r"regex/_regex\..*\.so$", member.filename) for member in z.infolist()):
+                      raise RuntimeError("regex._regex compiled extension missing")
                   for i, member in enumerate(z.infolist()):
                       if re.search(r"\.so(?:\.[0-9]+)*$", member.filename):
                           path = pathlib.Path(temp) / str(i)
