@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'push' && '["transitive"]' || '["core","pillow","transitive"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && '["pillow","bluetooth"]' || '["core","pillow","transitive","bluetooth"]') }}
     env:
       WHEEL_GROUP: ${{ matrix.group }}
     steps:
@@ -48,6 +48,9 @@ jobs:
           elif os.environ["WHEEL_GROUP"] == "pillow":
               requirements = ""
               depends = "python/pillow"
+          elif os.environ["WHEEL_GROUP"] == "bluetooth":
+              requirements = "dbus-fast==5.0.22"
+              depends = ""
           else:
               requirements = "cffi==2.0.0 pycares==5.2.1 PyNaCl==1.6.2"
               depends = "cross/c-ares-latest cross/libsodium cross/libffi"
@@ -103,7 +106,8 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import os, pathlib, re, shutil
-          root = pathlib.Path("spk/homeassistant/work-armv7-7.1/install/var/packages/homeassistant/target")
+          work = pathlib.Path("spk/homeassistant/work-armv7-7.1")
+          root = work / "install/var/packages/homeassistant/target"
           output = pathlib.Path("build-output")
           wheel_dir = output / "wheels"
           library_dir = output / "runtime-libs"
@@ -115,14 +119,25 @@ jobs:
               expected = {"pillow": "13.0.0"}
           elif os.environ["WHEEL_GROUP"] == "transitive":
               expected = {"cffi": "2.0.0", "pycares": "5.2.1", "pynacl": "1.6.2"}
+          elif os.environ["WHEEL_GROUP"] == "bluetooth":
+              expected = {"dbus_fast": "5.0.22"}
           found = set()
-          for wheel in (root / "share/wheelhouse").glob("*.whl"):
+          # Custom Python recipes can stage into a different install prefix.
+          # Prefer the staged retagged wheel, then the actual cross-built wheel.
+          candidates = list((root / "share/wheelhouse").glob("*.whl"))
+          candidates += sorted((work / "install").rglob("*.whl"))
+          candidates += sorted((work / "wheelhouse").glob("*.whl"))
+          for wheel in candidates:
               name, version, *_ = wheel.name.split("-")
               name = name.lower()
-              if expected.get(name) == version:
-                  if not (wheel.name.endswith("-linux_armv7l.whl") or wheel.name.endswith("-none-any.whl")):
+              if expected.get(name) == version and name not in found:
+                  filename = wheel.name
+                  if filename.endswith("-linux_arm_unknown_linux_gnueabi.whl"):
+                      filename = filename.replace("-linux_arm_unknown_linux_gnueabi.whl", "-linux_armv7l.whl")
+                  if not (filename.endswith("-linux_armv7l.whl") or filename.endswith("-none-any.whl")):
                       raise SystemExit(f"Unexpected platform tag: {wheel.name}")
-                  shutil.copy2(wheel, wheel_dir / wheel.name)
+                  print(f"Collect {wheel} -> {filename}")
+                  shutil.copy2(wheel, wheel_dir / filename)
                   found.add(name)
           if missing := set(expected) - found:
               raise SystemExit(f"Expected wheels not staged: {sorted(missing)}")
