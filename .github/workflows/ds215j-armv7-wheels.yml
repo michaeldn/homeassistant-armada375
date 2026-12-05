@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'push' && '["grpcio"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && '["regex"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio","regex"]') }}
     env:
       WHEEL_GROUP: ${{ matrix.group }}
     steps:
@@ -50,6 +50,9 @@ jobs:
               depends = "python/pillow"
           elif os.environ["WHEEL_GROUP"] == "bluetooth":
               requirements = "dbus-fast==5.0.22"
+              depends = ""
+          elif os.environ["WHEEL_GROUP"] == "regex":
+              requirements = "regex==2025.10.22"
               depends = ""
           elif os.environ["WHEEL_GROUP"] == "psutil":
               requirements = "psutil==6.0.0"
@@ -136,6 +139,8 @@ jobs:
               expected = {"dbus_fast": "5.0.22"}
           elif os.environ["WHEEL_GROUP"] == "crypto":
               expected = {"cryptography": "50.0.2"}
+          elif os.environ["WHEEL_GROUP"] == "regex":
+              expected = {"regex": "2025.10.22"}
           elif os.environ["WHEEL_GROUP"] == "psutil":
               expected = {"psutil": "6.0.0"}
           elif os.environ["WHEEL_GROUP"] == "grpcio":
