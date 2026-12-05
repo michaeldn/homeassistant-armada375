@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'push' && '["psutil","grpcio"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && '["grpcio"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio"]') }}
     env:
       WHEEL_GROUP: ${{ matrix.group }}
     steps:
@@ -56,9 +56,9 @@ jobs:
               depends = ""
           elif os.environ["WHEEL_GROUP"] == "grpcio":
               requirements = "grpcio==1.83.1"
-              depends = "cross/openssl3 cross/zlib cross/c-ares-latest"
+              depends = ""
               source = source.replace("include ../../mk/spksrc.spk-meta.mk",
-                  "ENV += GRPC_PYTHON_BUILD_SYSTEM_OPENSSL=1 GRPC_PYTHON_BUILD_SYSTEM_ZLIB=1 GRPC_PYTHON_BUILD_SYSTEM_CARES=1 GRPC_PYTHON_BUILD_EXT_COMPILER_JOBS=2\ninclude ../../mk/spksrc.spk-meta.mk")
+                  "ENV += GRPC_PYTHON_BUILD_SYSTEM_OPENSSL=0 GRPC_PYTHON_BUILD_SYSTEM_ZLIB=0 GRPC_PYTHON_BUILD_SYSTEM_CARES=0 GRPC_BUILD_WITH_BORING_SSL_ASM=0 GRPC_PYTHON_BUILD_WITH_STATIC_LIBSTDCXX=1 GRPC_PYTHON_BUILD_EXT_COMPILER_JOBS=4\ninclude ../../mk/spksrc.spk-meta.mk")
           elif os.environ["WHEEL_GROUP"] == "crypto":
               requirements = "cryptography==50.0.2"
               depends = "cross/openssl3 cross/libffi"
