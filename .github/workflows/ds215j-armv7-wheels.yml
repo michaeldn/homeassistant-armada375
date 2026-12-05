@@ -3,6 +3,9 @@ run-name: DS215j Python 3.14.10 wheels
 
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/ds215j-armv7-wheels.yml']
 
 permissions:
   contents: read
