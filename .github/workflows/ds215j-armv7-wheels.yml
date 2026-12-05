@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'push' && '["crypto"]' || '["core","pillow","transitive","bluetooth","crypto"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && '["psutil","grpcio"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio"]') }}
     env:
       WHEEL_GROUP: ${{ matrix.group }}
     steps:
@@ -51,6 +51,14 @@ jobs:
           elif os.environ["WHEEL_GROUP"] == "bluetooth":
               requirements = "dbus-fast==5.0.22"
               depends = ""
+          elif os.environ["WHEEL_GROUP"] == "psutil":
+              requirements = "psutil==6.0.0"
+              depends = ""
+          elif os.environ["WHEEL_GROUP"] == "grpcio":
+              requirements = "grpcio==1.83.1"
+              depends = "cross/openssl3 cross/zlib cross/c-ares-latest"
+              source = source.replace("include ../../mk/spksrc.spk-meta.mk",
+                  "ENV += GRPC_PYTHON_BUILD_SYSTEM_OPENSSL=1 GRPC_PYTHON_BUILD_SYSTEM_ZLIB=1 GRPC_PYTHON_BUILD_SYSTEM_CARES=1 GRPC_PYTHON_BUILD_EXT_COMPILER_JOBS=2\ninclude ../../mk/spksrc.spk-meta.mk")
           elif os.environ["WHEEL_GROUP"] == "crypto":
               requirements = "cryptography==50.0.2"
               depends = "cross/openssl3 cross/libffi"
@@ -128,6 +136,10 @@ jobs:
               expected = {"dbus_fast": "5.0.22"}
           elif os.environ["WHEEL_GROUP"] == "crypto":
               expected = {"cryptography": "50.0.2"}
+          elif os.environ["WHEEL_GROUP"] == "psutil":
+              expected = {"psutil": "6.0.0"}
+          elif os.environ["WHEEL_GROUP"] == "grpcio":
+              expected = {"grpcio": "1.83.1"}
           found = set()
           # Custom Python recipes can stage into a different install prefix.
           # Prefer the staged retagged wheel, then the actual cross-built wheel.
