@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.ref == 'refs/heads/feature/ds215j-single-spk' && '["cached-ipaddress"]' || github.event_name == 'push' && '["vad","speex","av"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio","regex","numpy","vad","speex","miniaudio","av"]') }}
+        group: ${{ fromJSON(github.ref == 'refs/heads/feature/ds215j-single-spk' && '["greenlet"]' || github.event_name == 'push' && '["vad","speex","av"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio","regex","numpy","vad","speex","miniaudio","av"]') }}
     env:
       WHEEL_GROUP: ${{ matrix.group }}
     steps:
@@ -45,6 +45,9 @@ jobs:
           if os.environ["WHEEL_GROUP"] == "core":
               requirements = "ciso8601==2.3.3 lru_dict==1.4.1 PyYAML==6.0.3 fnv-hash-fast==2.0.3 bcrypt==5.0.0"
               depends = "cross/libyaml"
+          elif os.environ["WHEEL_GROUP"] == "greenlet":
+              requirements = "greenlet==3.5.6"
+              depends = ""
           elif os.environ["WHEEL_GROUP"] == "cached-ipaddress":
               requirements = "cached-ipaddress==1.1.2"
               depends = ""
@@ -276,7 +279,9 @@ jobs:
           library_dir.mkdir(exist_ok=True)
           expected = {"ciso8601": "2.3.3", "lru_dict": "1.4.1", "pyyaml": "6.0.3",
                       "fnv_hash_fast": "2.0.3", "bcrypt": "5.0.0"}
-          if os.environ["WHEEL_GROUP"] == "cached-ipaddress":
+          if os.environ["WHEEL_GROUP"] == "greenlet":
+              expected = {"greenlet": "3.5.6"}
+          elif os.environ["WHEEL_GROUP"] == "cached-ipaddress":
               expected = {"cached_ipaddress": "1.1.2"}
           elif os.environ["WHEEL_GROUP"] == "pillow":
               expected = {"pillow": "13.0.0"}

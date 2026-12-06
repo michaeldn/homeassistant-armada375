@@ -27,7 +27,7 @@ GROUPS = {
     "grpcio": 15956097420, "regex": 15955627687, "numpy": 15962085625,
     "miniaudio": 15961207396, "av": 15969394754, "vad": 15968757265,
     "speex": 15969372215, "turbojpeg": 15968731342,
-    "fortran-runtime": 15967664431,
+    "fortran-runtime": 15967664431, "cached-ipaddress": 15975383158,
 }
 INTEGRATIONS = ("default_config", "frontend", "homekit", "harmony", "ipp", "apple_tv", "matter")
 PLATFORMS = ["linux_armv7l", "manylinux2014_armv7l"] + [
@@ -204,6 +204,41 @@ def requirements(ha_wheel, out):
     (out / "requirements.txt").write_text(f"homeassistant=={HA_VERSION}\n" + "\n".join(sorted(req)) + "\n")
     (out / "integrations.json").write_text(json.dumps(sorted(seen), indent=2) + "\n")
 
+
+def build_pure_slixmpp(temp, wheelhouse):
+    """Build upstream's optional pure-Python JID implementation from the pinned sdist."""
+    import tarfile
+    import urllib.request
+    version = "1.17.0"
+    with urllib.request.urlopen(f"https://pypi.org/pypi/slixmpp/{version}/json", timeout=60) as response:
+        release = json.load(response)
+    sdist, = [item for item in release["urls"] if item["packagetype"] == "sdist"]
+    with urllib.request.urlopen(sdist["url"], timeout=60) as response:
+        data = response.read()
+    assert hashlib.sha256(data).hexdigest() == sdist["digests"]["sha256"]
+    stage = temp / "slixmpp-source"
+    stage.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        archive.extractall(stage, filter="data")
+    src, = stage.iterdir()
+    pyproject = src / "pyproject.toml"
+    original = pyproject.read_text()
+    marker = "[[tool.setuptools-rust.ext-modules]]"
+    assert marker in original, "Expected optional Rust extension declaration not found"
+    # The Rust JID accelerator is optional; use upstream slixmpp/jid.py instead.
+    updated = original.replace(marker, "[tool.slixmpp-rust-disabled]")
+    updated = re.sub(r'"setuptools-rust[^"]*"\s*,?', "", updated)
+    pyproject.write_text(updated)
+    run(sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(wheelhouse), str(src))
+    wheel, = wheelhouse.glob("slixmpp-*.whl")
+    name, actual, _, tags = parse_wheel_filename(wheel.name)
+    assert name == "slixmpp" and str(actual) == version
+    assert all(t.abi == "none" and t.platform == "any" for t in tags), wheel
+    with zipfile.ZipFile(wheel) as z:
+        assert "slixmpp/jid.py" in z.namelist()
+        assert not any(n.endswith((".so", ".pyd")) for n in z.namelist())
+    print(f"PASS: {wheel.name}, optional Rust extension disabled")
+
 def assemble(source, out):
     out.mkdir(parents=True, exist_ok=False)
     wheelhouse = out / "wheelhouse"
@@ -229,6 +264,7 @@ def assemble(source, out):
         pip_download(temp, "--no-deps", f"homeassistant=={HA_VERSION}")
         ha, = temp.glob("homeassistant-*.whl")
         requirements(ha, out)
+        build_pure_slixmpp(temp, wheelhouse)
     native = sorted(wheelhouse.glob("*.whl"))
     try:
         pip_download(wheelhouse, "--find-links", str(wheelhouse), "--requirement",

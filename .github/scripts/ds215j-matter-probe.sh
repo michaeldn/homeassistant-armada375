@@ -47,7 +47,7 @@ armnode() {
 }
 armnode --version | tee "$out/node-version.txt"
 armnode -e 'const [major,minor]=process.versions.node.split(".").map(Number); if(major!==22 || minor<13)process.exit(1); console.log(process.arch,process.versions); if(process.arch!=="arm")process.exit(1);'
-(cd "$out/matter"; npm init --yes >/dev/null; version="$(npm view matter-server version)"; npm install --save-exact --omit=optional --ignore-scripts "matter-server@$version")
+(cd "$out/matter"; npm init --yes >/dev/null; version="$(npm view matter-server version)"; npm install --save-exact --omit=optional --ignore-scripts "matter-server@$version"; platform_version="$(node -p "require('./node_modules/@matter/main/package.json').version")"; npm install --save-exact --omit=optional --ignore-scripts "@matter/nodejs@$platform_version")
 if find "$out/matter/node_modules" -type f -name '*.node' | grep -q .; then
     echo "Native npm addons require a separate ARM build" >&2
     exit 1
