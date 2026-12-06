@@ -35,7 +35,6 @@ jobs:
           docker cp -L "$oldcid:/lib/ld-linux-armhf.so.3" candidate/lib/
           for lib in libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libgcc_s.so.1 libstdc++.so.6 libnss_files.so.2 libnss_dns.so.2 libresolv.so.2 libutil.so.1; do
             src="$oldcid"
-            case "$lib" in libgcc_s.so.1|libstdc++.so.6) src="$cid";; esac
             docker cp -L "$src:/lib/arm-linux-gnueabihf/$lib" "candidate/lib/$lib" 2>/dev/null ||
               docker cp -L "$src:/usr/lib/arm-linux-gnueabihf/$lib" "candidate/lib/$lib"
           done
