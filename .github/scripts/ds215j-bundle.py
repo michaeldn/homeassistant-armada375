@@ -27,7 +27,7 @@ GROUPS = {
     "grpcio": 15956097420, "regex": 15955627687, "numpy": 15962085625,
     "miniaudio": 15961207396, "av": 15969394754, "vad": 15968757265,
     "speex": 15969372215, "turbojpeg": 15968731342,
-    "fortran-runtime": 15967664431, "cached-ipaddress": 15975383158,
+    "fortran-runtime": 15967664431, "cached-ipaddress": 15975383158, "greenlet": 15997135645,
 }
 INTEGRATIONS = ("default_config", "frontend", "homekit", "harmony", "ipp", "apple_tv", "matter")
 PLATFORMS = ["linux_armv7l", "manylinux2014_armv7l"] + [

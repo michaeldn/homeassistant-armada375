@@ -17,7 +17,7 @@ BASE_ENV.pop("LD_LIBRARY_PATH", None)
 HA_ENV = BASE_ENV.copy()
 # Keep group libraries separated and avoid injecting compiler fallbacks by default.
 groups = ["pillow", "transitive", "core", "crypto", "numpy", "fortran-runtime",
-          "av", "turbojpeg", "bluetooth", "grpcio", "regex", "psutil", "vad", "speex", "miniaudio"]
+          "av", "turbojpeg", "bluetooth", "grpcio", "regex", "psutil", "vad", "speex", "miniaudio", "cached-ipaddress", "greenlet"]
 HA_ENV["LD_LIBRARY_PATH"] = ":".join(str(BUNDLE / "libs" / group / "runtime-libs")
                                      for group in groups if (BUNDLE / "libs" / group / "runtime-libs").is_dir())
 HA_ENV.update(UV_NO_BUILD="1", UV_NO_INDEX="1", UV_FIND_LINKS=str(BUNDLE / "wheelhouse"),
@@ -28,7 +28,7 @@ ENTRY = RUNTIME / "matter/node_modules/matter-server/dist/esm/bin.js"
 
 def check():
     modules = ("numpy", "av", "miniaudio", "grpc", "regex", "cryptography",
-               "micro_vad_cpp", "speex_noise_cpp", "pyatv", "matter_server.client",
+               "micro_vad_cpp", "speex_noise_cpp", "greenlet", "pyatv", "matter_server.client",
                "chip.clusters", "homeassistant.components.apple_tv", "homeassistant.components.matter")
     code = "import importlib; " + "; ".join(f"importlib.import_module({m!r})" for m in modules)
     code += "; from turbojpeg import TurboJPEG; TurboJPEG(); print('ARMv7 module imports passed')"
