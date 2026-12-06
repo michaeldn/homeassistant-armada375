@@ -8,8 +8,10 @@ REQUIRED_MIN_DSM = 7.1
 SPK_PACKAGE_ARCHS = armada375
 SPK_DEPENDS = python314
 MAINTAINER = michaeldn
+DISABLE_GITHUB_MAINTAINER = 1
+MAINTAINER_URL = https://github.com/michaeldn
 DESCRIPTION = Experimental native Home Assistant Core with Apple TV and Matter for Synology Armada375.
-DISPLAY_NAME = Home Assistant (Armada375)
+DISPLAY_NAME = Home Assistant Armada375
 HOMEPAGE = https://github.com/michaeldn/homeassistant-armada375
 LICENSE = Apache 2.0
 CHANGELOG = Experimental candidate. On-device validation required.
@@ -17,7 +19,7 @@ STARTABLE = yes
 SERVICE_USER = auto
 SERVICE_SETUP = src/service-setup.sh
 SERVICE_PORT = 8123
-SERVICE_PORT_TITLE = Home Assistant (HTTP)
+SERVICE_PORT_TITLE = Home Assistant HTTP
 ADMIN_PORT = $(SERVICE_PORT)
 # All payloads have already passed their own ABI checks. There are no spksrc
 # cross dependencies or PLIST entries to copy/strip.
