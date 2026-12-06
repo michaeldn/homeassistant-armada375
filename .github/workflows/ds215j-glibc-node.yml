@@ -33,6 +33,16 @@ jobs:
             docker cp -L "$cid:/lib/arm-linux-gnueabihf/$lib" "candidate/lib/$lib" 2>/dev/null ||
               docker cp -L "$cid:/usr/lib/arm-linux-gnueabihf/$lib" "candidate/lib/$lib"
           done
+          # Official ARMv7 Node links libatomic; Debian slim omits it.
+          if ! docker cp -L "$cid:/usr/lib/arm-linux-gnueabihf/libatomic.so.1" candidate/lib/libatomic.so.1 2>/dev/null; then
+            mkdir -p "$PWD/debian-apt/lists/partial" "$PWD/debian-apt/cache/archives/partial"
+            printf '%s\n' 'deb [arch=armhf] https://deb.debian.org/debian bullseye main' > "$PWD/debian-apt/sources.list"
+            aptopts=(-o "Dir::Etc::sourcelist=$PWD/debian-apt/sources.list" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$PWD/debian-apt/lists" -o "Dir::Cache=$PWD/debian-apt/cache" -o APT::Architecture=armhf -o APT::Architectures=armhf -o Acquire::Languages=none)
+            apt-get "${aptopts[@]}" update
+            apt-get "${aptopts[@]}" download libatomic1:armhf
+            dpkg-deb -x libatomic1_*_armhf.deb atomic
+            cp -L atomic/usr/lib/arm-linux-gnueabihf/libatomic.so.1 candidate/lib/
+          fi
           sudo chown -R "$(id -u):$(id -g)" candidate
           cat > candidate/bin/node <<'SH'
           #!/bin/sh
