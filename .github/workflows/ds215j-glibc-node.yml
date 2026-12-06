@@ -1,0 +1,64 @@
+name: DS215j glibc Node runtime probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/ds215j-single-spk]
+    paths: ['.github/workflows/ds215j-glibc-node.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - name: Build isolated official ARMv7 Node runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=22.23.5
+          archive="node-v${version}-linux-armv7l.tar.xz"
+          mkdir -p candidate/bin candidate/lib
+          curl -fsSLO "https://nodejs.org/dist/v${version}/$archive"
+          curl -fsSLO "https://nodejs.org/dist/v${version}/SHASUMS256.txt"
+          grep "  $archive$" SHASUMS256.txt | sha256sum -c -
+          tar -xJf "$archive" --strip-components=2 -C candidate/bin "node-v${version}-linux-armv7l/bin/node"
+          mv candidate/bin/node candidate/bin/node-real
+          docker pull --platform linux/arm/v7 debian:bullseye-slim
+          docker image inspect debian:bullseye-slim --format '{{json .RepoDigests}}' > candidate/debian-image.txt
+          docker run --rm --platform linux/arm/v7 -v "$PWD/candidate:/out" debian:bullseye-slim /bin/sh -ec '
+              apt-get update
+              apt-get install -y --no-install-recommends libstdc++6 libgcc-s1
+              dpkg-query -W libc6 libstdc++6 libgcc-s1 > /out/debian-versions.txt
+              ldd /out/bin/node-real | tee /out/node-ldd.txt
+              if grep -q "not found" /out/node-ldd.txt; then exit 1; fi
+              cp -L /lib/ld-linux-armhf.so.3 /out/lib/
+              awk '\''$2 == "=>" && $3 ~ /^\// {print $3}'\'' /out/node-ldd.txt |
+                while read -r lib; do cp -L "$lib" "/out/lib/$(basename "$lib")"; done
+              for lib in /lib/arm-linux-gnueabihf/libnss_files.so.2 /lib/arm-linux-gnueabihf/libnss_dns.so.2 /lib/arm-linux-gnueabihf/libresolv.so.2; do
+                if test -f "$lib"; then cp -L "$lib" /out/lib/; fi
+              done
+              /out/lib/ld-linux-armhf.so.3 --library-path /out/lib /out/bin/node-real --version
+              /out/lib/ld-linux-armhf.so.3 --library-path /out/lib /out/bin/node-real -e "console.log(process.arch, process.versions.v8); if(process.arch!==\"arm\")process.exit(1)"
+          '
+          sudo chown -R "$(id -u):$(id -g)" candidate
+          cat > candidate/bin/node <<'SH'
+          #!/bin/sh
+          dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)" || exit 1
+          unset LD_PRELOAD LD_LIBRARY_PATH
+          exec "$dir/../lib/ld-linux-armhf.so.3" --inhibit-cache --library-path "$dir/../lib" "$dir/node-real" "$@"
+          SH
+          chmod 755 candidate/bin/node candidate/bin/node-real candidate/lib/ld-linux-armhf.so.3
+          readelf -h -l -V candidate/bin/node-real > candidate/node-elf.txt
+          sudo apt-get update && sudo apt-get install -y qemu-user
+          qemu-arm -cpu cortex-a9 -r 3.2.101 candidate/lib/ld-linux-armhf.so.3 --inhibit-cache --library-path candidate/lib candidate/bin/node-real -e 'const c=require("node:crypto"); console.log(c.createHash("sha256").update("ds215j").digest("hex")); console.log("PASS: ARMv7 Cortex-A9 JavaScript and crypto")'
+          (cd candidate; find bin lib -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          tar -czf ds215j-node22-glibc-experimental.tar.gz -C candidate .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ds215j-node22-glibc-experimental
+          path: ds215j-node22-glibc-experimental.tar.gz
+          if-no-files-found: error
+          retention-days: 14
