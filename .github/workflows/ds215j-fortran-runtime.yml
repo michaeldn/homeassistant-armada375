@@ -1,0 +1,74 @@
+name: DS215j Fortran runtime
+run-name: Extract DSM 7.1 ARMv7 Fortran runtime
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/ds215j-fortran-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Extract the exact DSM 7.1 toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 -v "$PWD:/spksrc" -w /spksrc \
+            --entrypoint /bin/bash ghcr.io/synocommunity/spksrc:latest \
+            -ec 'make setup && make -C toolchain/syno-armv7-7.1 extract'
+      - name: Collect and validate Fortran runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re, struct, subprocess, shutil
+          root = pathlib.Path("toolchain/syno-armv7-7.1/work")
+          output = pathlib.Path("runtime-output")
+          runtime = output / "runtime-libs"
+          fallback = output / "fallback-libs"
+          runtime.mkdir(parents=True, exist_ok=True)
+          fallback.mkdir(exist_ok=True)
+          def collect(name, dest):
+              for candidate in sorted(root.rglob(name)):
+                  if not candidate.is_file():
+                      continue
+                  header = candidate.open("rb").read(52)
+                  if header[:6] != b"\x7fELF\x01\x01" or struct.unpack_from("<H", header, 18)[0] != 40:
+                      continue
+                  flags = struct.unpack_from("<I", header, 36)[0]
+                  if not flags & 0x400 or flags & 0x200:
+                      continue
+                  ver = subprocess.check_output(["readelf", "-V", str(candidate)], text=True)
+                  if any(tuple(map(int, v.split("."))) > (2, 26) for v in re.findall(r"\bGLIBC_([0-9]+(?:\.[0-9]+)+)\b", ver)):
+                      continue
+                  dyn = subprocess.check_output(["readelf", "-d", str(candidate)], text=True)
+                  if f"Library soname: [{name}]" not in dyn:
+                      continue
+                  shutil.copyfile(candidate, dest / name)
+                  print(f"PASS {candidate} -> {dest / name}, flags={flags:#x}")
+                  return ver, set(re.findall(r"Shared library: \[(.*?)\]", dyn))
+              raise RuntimeError(f"No compatible target ELF found: {name}")
+          ver, needed = collect("libgfortran.so.5", runtime)
+          assert "GFORTRAN_8" in ver
+          if "libquadmath.so.0" in needed:
+              _, extra = collect("libquadmath.so.0", runtime)
+              needed |= extra
+          # Keep compiler support libraries in a separate fallback directory to
+          # avoid replacing DSM's own working libgcc/libstdc++ by default.
+          for name in ("libgcc_s.so.1", "libstdc++.so.6"):
+              collect(name, fallback)
+          print("Fortran dependencies:", sorted(needed))
+          PY
+          (cd runtime-output && find runtime-libs fallback-libs -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ds215j-python314-fortran-runtime
+          path: runtime-output/
+          if-no-files-found: error
+          retention-days: 14
