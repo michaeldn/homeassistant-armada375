@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'push' && '["numpy","vad","speex","miniaudio","av"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio","regex","numpy","vad","speex","miniaudio","av"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && '["vad","speex","av"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio","regex","numpy","vad","speex","miniaudio","av"]') }}
     env:
       WHEEL_GROUP: ${{ matrix.group }}
     steps:
@@ -86,6 +86,41 @@ jobs:
           elif os.environ["WHEEL_GROUP"] == "av":
               requirements = "av==19.0.0"
               depends = "cross/ffmpeg8"
+              # PyAV 19 requires Cython 3.3 and rejects spksrc's linker-only rpath flags.
+              env = pathlib.Path("spk/python314/crossenv/requirements-default.txt")
+              env.write_text(re.sub(r"^build:Cython==.*$", "build:Cython==3.3.0", env.read_text(), flags=re.M))
+              import hashlib
+              import io
+              import json
+              import tarfile
+              import urllib.request
+              with urllib.request.urlopen("https://pypi.org/pypi/av/19.0.0/json", timeout=120) as response:
+                  release = json.load(response)
+              sdist = next(item for item in release["urls"] if item["packagetype"] == "sdist")
+              with urllib.request.urlopen(sdist["url"], timeout=120) as response:
+                  archive = response.read()
+              assert hashlib.sha256(archive).hexdigest() == sdist["digests"]["sha256"]
+              patched = pathlib.Path("ci-av/av-19.0.0.tar.gz")
+              patched.parent.mkdir()
+              changes = 0
+              with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as src, tarfile.open(patched, "w:gz") as out:
+                  for member in src:
+                      if member.isfile() and member.name == "av-19.0.0/setup.py":
+                          original = src.extractfile(member).read()
+                          needle = b"raw_args = shlex.split(raw_flags.strip())"
+                          assert original.count(needle) == 1
+                          data = original.replace(needle, b"raw_args = [arg for arg in shlex.split(raw_flags.strip()) if not arg.startswith(('-Wl,-rpath,', '-Wl,-rpath-link,'))]")
+                          member.size = len(data)
+                          out.addfile(member, io.BytesIO(data))
+                          changes += 1
+                      else:
+                          out.addfile(member, src.extractfile(member) if member.isfile() else None)
+              assert changes == 1
+              compile_rules = pathlib.Path("mk/spksrc.wheel/compile.mk")
+              original = compile_rules.read_text()
+              assert original.count("$(REQUIREMENT)") == 2
+              compile_rules.write_text(original.replace("$(REQUIREMENT)",
+                  "$(if $(filter av,$(WHEEL_NAME)),/spksrc/ci-av/av-19.0.0.tar.gz,$(REQUIREMENT))"))
           elif os.environ["WHEEL_GROUP"] == "regex":
               requirements = "regex==2025.10.22"
               depends = ""
@@ -192,6 +227,9 @@ jobs:
                   f"{name} SHA256 {pinned}\n"
                   f"{name} MD5 {hashlib.md5(archive).hexdigest()}\n")
               assert "PKG_VERS = 1.34.9" in pathlib.Path("cross/c-ares-latest/Makefile").read_text()
+          if os.environ["WHEEL_GROUP"] in {"vad", "speex"}:
+              env = pathlib.Path("spk/python314/crossenv/requirements-default.txt")
+              env.write_text(env.read_text() + "\nbuild:pybind11==3.0.1\n")
           source = re.sub(r"^WHEELS\s*=.*$", f"WHEELS = {requirements}\nDEPENDS = {depends}", source, flags=re.M)
           path.write_text(source)
           # Wheels and libraries are staged before SPK packaging. Do not build an
