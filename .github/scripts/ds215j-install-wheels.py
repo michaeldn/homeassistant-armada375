@@ -20,7 +20,7 @@ if sys.prefix == sys.base_prefix or sys.version_info[:2] != (3, 14) or os.uname(
 supported = set(sys_tags())
 fixed = base / "corrected"
 fixed.mkdir(parents=True, exist_ok=True)
-known_groups = ("core", "transitive", "pillow", "bluetooth", "crypto", "psutil", "grpcio", "regex")
+known_groups = ("core", "transitive", "pillow", "bluetooth", "crypto", "psutil", "grpcio", "regex", "numpy", "vad", "speex", "miniaudio", "av")
 groups = tuple(sys.argv[1:]) or known_groups
 if any(group not in known_groups for group in groups):
     raise SystemExit(f"Groups must be selected from {known_groups}")
@@ -33,13 +33,18 @@ for group in groups:
     dest = base / group
     dest.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive) as z:
+        wheel_names = [n for n in z.namelist() if n.startswith("wheels/") and n.endswith(".whl") and len(Path(n).parts) == 2]
+        if not wheel_names:
+            raise SystemExit(f"No wheel files in {archive.name}")
         z.extractall(dest)
     subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=dest, check=True)
-    for path in sorted((dest / "wheels").glob("*.whl")):
+    for path in sorted(dest / name for name in wheel_names):
         _, _, _, filename_tags = parse_wheel_filename(path.name)
         if not filename_tags & supported:
             raise SystemExit(f"Unsupported wheel filename: {path.name}")
         with zipfile.ZipFile(path) as src:
+            if not any(n.endswith(".so") for n in src.namelist()):
+                raise SystemExit(f"Native extension missing in {path.name}")
             meta = next(n for n in src.namelist() if n.endswith(".dist-info/WHEEL"))
             rec = meta.rsplit("/", 1)[0] + "/RECORD"
             old = src.read(meta).decode("utf-8")
