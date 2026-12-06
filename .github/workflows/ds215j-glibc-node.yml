@@ -27,11 +27,17 @@ jobs:
           docker image inspect debian:bullseye-slim --format '{{json .RepoDigests}}' > candidate/debian-image.txt
           # Extract libraries without running ldd inside a foreign-architecture container.
           cid=$(docker create --platform linux/arm/v7 debian:bullseye-slim)
-          trap 'docker rm "$cid" >/dev/null' EXIT
-          docker cp -L "$cid:/lib/ld-linux-armhf.so.3" candidate/lib/
+          # Debian 10 glibc predates time64 syscalls which collide with DSM vendor syscalls.
+          docker pull --platform linux/arm/v7 debian:buster-slim
+          docker image inspect debian:buster-slim --format '{{json .RepoDigests}}' > candidate/debian-libc-image.txt
+          oldcid=$(docker create --platform linux/arm/v7 debian:buster-slim)
+          trap 'docker rm "$cid" "$oldcid" >/dev/null' EXIT
+          docker cp -L "$oldcid:/lib/ld-linux-armhf.so.3" candidate/lib/
           for lib in libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libgcc_s.so.1 libstdc++.so.6 libnss_files.so.2 libnss_dns.so.2 libresolv.so.2 libutil.so.1; do
-            docker cp -L "$cid:/lib/arm-linux-gnueabihf/$lib" "candidate/lib/$lib" 2>/dev/null ||
-              docker cp -L "$cid:/usr/lib/arm-linux-gnueabihf/$lib" "candidate/lib/$lib"
+            src="$oldcid"
+            case "$lib" in libgcc_s.so.1|libstdc++.so.6) src="$cid";; esac
+            docker cp -L "$src:/lib/arm-linux-gnueabihf/$lib" "candidate/lib/$lib" 2>/dev/null ||
+              docker cp -L "$src:/usr/lib/arm-linux-gnueabihf/$lib" "candidate/lib/$lib"
           done
           # Official ARMv7 Node links libatomic; Debian slim omits it.
           if ! docker cp -L "$cid:/usr/lib/arm-linux-gnueabihf/libatomic.so.1" candidate/lib/libatomic.so.1 2>/dev/null; then
@@ -57,12 +63,12 @@ jobs:
           qemu-arm --version
           file candidate/bin/node-real candidate/lib/*
           qemu-arm -cpu cortex-a9 candidate/lib/ld-linux-armhf.so.3 --inhibit-cache --library-path candidate/lib candidate/bin/node-real --version
-          qemu-arm -cpu cortex-a9 -r 3.2.101 candidate/lib/ld-linux-armhf.so.3 --inhibit-cache --library-path candidate/lib candidate/bin/node-real -e 'const c=require("node:crypto"); console.log(c.createHash("sha256").update("ds215j").digest("hex")); console.log("PASS: ARMv7 Cortex-A9 JavaScript and crypto")'
+          qemu-arm -cpu cortex-a9 -r 3.2.101 candidate/lib/ld-linux-armhf.so.3 --inhibit-cache --library-path candidate/lib candidate/bin/node-real -e 'const c=require("node:crypto"); console.log(c.createHash("sha256").update("ds215j").digest("hex")); console.log(new Date().toISOString()); console.log("PASS: ARMv7 Cortex-A9 JavaScript and crypto")'
           (cd candidate; find bin lib -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
-          tar -czf ds215j-node22-glibc-experimental.tar.gz -C candidate .
+          tar -czf ds215j-node22-glibc228-probe.tar.gz -C candidate .
       - uses: actions/upload-artifact@v4
         with:
-          name: ds215j-node22-glibc-experimental
-          path: ds215j-node22-glibc-experimental.tar.gz
+          name: ds215j-node22-glibc228-probe
+          path: ds215j-node22-glibc228-probe.tar.gz
           if-no-files-found: error
           retention-days: 14
