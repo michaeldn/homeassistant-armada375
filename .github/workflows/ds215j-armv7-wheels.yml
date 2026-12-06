@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'push' && '["regex"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio","regex"]') }}
+        group: ${{ fromJSON(github.event_name == 'push' && '["numpy","vad","speex","miniaudio","av"]' || '["core","pillow","transitive","bluetooth","crypto","psutil","grpcio","regex","numpy","vad","speex","miniaudio","av"]') }}
     env:
       WHEEL_GROUP: ${{ matrix.group }}
     steps:
@@ -51,6 +51,41 @@ jobs:
           elif os.environ["WHEEL_GROUP"] == "bluetooth":
               requirements = "dbus-fast==5.0.22"
               depends = ""
+          elif os.environ["WHEEL_GROUP"] == "numpy":
+              requirements = ""
+              depends = "python/numpy"
+              # Use the maintained Meson/OpenBLAS cross recipe, pinned to HA's exact constraint.
+              import hashlib
+              import json
+              import urllib.request
+              recipe = pathlib.Path("python/numpy-latest/Makefile")
+              original = recipe.read_text()
+              assert "PKG_VERS = 2.4.6" in original
+              recipe.write_text(original.replace("PKG_VERS = 2.4.6", "PKG_VERS = 2.3.2"))
+              with urllib.request.urlopen("https://pypi.org/pypi/numpy/2.3.2/json", timeout=120) as response:
+                  release = json.load(response)
+              sdist = next(item for item in release["urls"] if item["packagetype"] == "sdist")
+              with urllib.request.urlopen(sdist["url"], timeout=120) as response:
+                  archive = response.read()
+              assert hashlib.sha256(archive).hexdigest() == sdist["digests"]["sha256"]
+              name = sdist["filename"]
+              assert name == "numpy-2.3.2.tar.gz"
+              pathlib.Path("python/numpy-latest/digests").write_text(
+                  f"{name} SHA1 {hashlib.sha1(archive).hexdigest()}\n"
+                  f"{name} SHA256 {sdist['digests']['sha256']}\n"
+                  f"{name} MD5 {hashlib.md5(archive).hexdigest()}\n")
+          elif os.environ["WHEEL_GROUP"] == "vad":
+              requirements = "pymicro-vad==1.0.1"
+              depends = ""
+          elif os.environ["WHEEL_GROUP"] == "speex":
+              requirements = "pyspeex-noise==1.0.2"
+              depends = ""
+          elif os.environ["WHEEL_GROUP"] == "miniaudio":
+              requirements = "miniaudio==1.73"
+              depends = "cross/libffi"
+          elif os.environ["WHEEL_GROUP"] == "av":
+              requirements = "av==19.0.0"
+              depends = "cross/ffmpeg8"
           elif os.environ["WHEEL_GROUP"] == "regex":
               requirements = "regex==2025.10.22"
               depends = ""
@@ -208,6 +243,16 @@ jobs:
               expected = {"dbus_fast": "5.0.22"}
           elif os.environ["WHEEL_GROUP"] == "crypto":
               expected = {"cryptography": "50.0.2"}
+          elif os.environ["WHEEL_GROUP"] == "numpy":
+              expected = {"numpy": "2.3.2"}
+          elif os.environ["WHEEL_GROUP"] == "vad":
+              expected = {"pymicro_vad": "1.0.1"}
+          elif os.environ["WHEEL_GROUP"] == "speex":
+              expected = {"pyspeex_noise": "1.0.2"}
+          elif os.environ["WHEEL_GROUP"] == "miniaudio":
+              expected = {"miniaudio": "1.73"}
+          elif os.environ["WHEEL_GROUP"] == "av":
+              expected = {"av": "19.0.0"}
           elif os.environ["WHEEL_GROUP"] == "regex":
               expected = {"regex": "2025.10.22"}
           elif os.environ["WHEEL_GROUP"] == "psutil":
