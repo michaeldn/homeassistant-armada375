@@ -8,12 +8,9 @@ permissions:
   contents: read
 jobs:
   probe:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
-      - uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm
       - name: Build isolated official ARMv7 Node runtime
         shell: bash
         run: |
@@ -45,7 +42,9 @@ jobs:
           SH
           chmod 755 candidate/bin/node candidate/bin/node-real candidate/lib/ld-linux-armhf.so.3
           readelf -h -l -V candidate/bin/node-real > candidate/node-elf.txt
-          sudo apt-get update && sudo apt-get install -y qemu-user
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user
+          qemu-arm --version
+          file candidate/bin/node-real candidate/lib/*
           qemu-arm -cpu cortex-a9 candidate/lib/ld-linux-armhf.so.3 --inhibit-cache --library-path candidate/lib candidate/bin/node-real --version
           qemu-arm -cpu cortex-a9 -r 3.2.101 candidate/lib/ld-linux-armhf.so.3 --inhibit-cache --library-path candidate/lib candidate/bin/node-real -e 'const c=require("node:crypto"); console.log(c.createHash("sha256").update("ds215j").digest("hex")); console.log("PASS: ARMv7 Cortex-A9 JavaScript and crypto")'
           (cd candidate; find bin lib -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
