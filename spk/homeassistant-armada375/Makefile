@@ -19,11 +19,18 @@ SERVICE_SETUP = src/service-setup.sh
 SERVICE_PORT = 8123
 SERVICE_PORT_TITLE = Home Assistant (HTTP)
 ADMIN_PORT = $(SERVICE_PORT)
-POST_STRIP_TARGET = stage_native_bundle
+# All payloads have already passed their own ABI checks. There are no spksrc
+# cross dependencies or PLIST entries to copy/strip.
+COPY_TARGET = stage_empty_target
+STRIP_TARGET = stage_native_bundle
 
 include ../../mk/spksrc.spk.mk
 
-.PHONY: stage_native_bundle
+.PHONY: stage_empty_target stage_native_bundle
+stage_empty_target:
+	@install -d $(STAGING_DIR)
+
+
 stage_native_bundle:
 	@test -f /spksrc/candidate/install-lock.txt
 	@test -x /spksrc/matter-candidate/bin/node
