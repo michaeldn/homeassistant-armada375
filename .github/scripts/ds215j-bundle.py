@@ -3,6 +3,7 @@
 import argparse
 import base64
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import zipfile
 
+from packaging.requirements import Requirement
 from packaging.tags import parse_tag
 from packaging.utils import parse_wheel_filename
 
@@ -151,14 +153,32 @@ def audit(root):
         raise SystemExit("ABI audit failed:\n" + "\n".join(errors))
     print("PASS: all wheel extensions and bundled shared libraries passed static ARM/glibc audit")
 
-def pip_download(out, *args):
-    cmd = [sys.executable, "-m", "pip", "download", "--disable-pip-version-check",
+def pip_compat_args():
+    cmd = ["--disable-pip-version-check",
            "--only-binary=:all:", "--python-version", "3.14.10", "--implementation", "cp",
-           "--abi", "cp314", "--extra-index-url", "https://www.piwheels.org/simple",
-           "--dest", str(out)]
+           "--abi", "cp314", "--extra-index-url", "https://www.piwheels.org/simple"]
     for platform in PLATFORMS:
         cmd += ["--platform", platform]
-    run(*cmd, *args)
+    return cmd
+
+def pip_download(out, *args):
+    run(sys.executable, "-m", "pip", "download", *pip_compat_args(), "--dest", str(out), *args)
+
+def diagnose(root):
+    """Report all direct integration resolver blockers rather than stopping at the first one."""
+    reqs = (root / "requirements.txt").read_text().splitlines() + (root / "ha-direct.txt").read_text().splitlines()
+    reqs = sorted({str(r) for raw in reqs if (r := Requirement(raw)).name != "homeassistant" and (not r.marker or r.marker.evaluate({"extra": "", "platform_machine": "armv7l"}))})
+    def probe(req):
+        cmd = [sys.executable, "-m", "pip", "install", "--dry-run", "--ignore-installed", *pip_compat_args(), "--find-links", str(root / "wheelhouse"), "--constraint", str(root / "constraints.txt"), req]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=150)
+            errors = [line for line in p.stdout.splitlines() + p.stderr.splitlines() if "ERROR:" in line or "no matching distributions" in line or "depends on" in line or "constraint" in line]
+            return req, p.returncode, "\n".join(errors[-15:])
+        except subprocess.TimeoutExpired:
+            return req, 1, "Timed out"
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for req, rc, errors in pool.map(probe, reqs):
+            print(f"DIAGNOSTIC {'FAIL' if rc else 'PASS'} {req} {errors if rc else ''}", flush=True)
 
 def requirements(ha_wheel, out):
     with zipfile.ZipFile(ha_wheel) as z:
@@ -176,6 +196,10 @@ def requirements(ha_wheel, out):
             manifest = json.loads(z.read(path))
             req.update(manifest.get("requirements", []))
             pending.extend(manifest.get("dependencies", []))
+        from email.parser import BytesParser
+        metadata, = [n for n in names if n.endswith(".dist-info/METADATA")]
+        direct = BytesParser().parsebytes(z.read(metadata)).get_all("Requires-Dist", [])
+        (out / "ha-direct.txt").write_text("\n".join(direct) + "\n")
         (out / "constraints.txt").write_bytes(z.read("homeassistant/package_constraints.txt"))
     (out / "requirements.txt").write_text(f"homeassistant=={HA_VERSION}\n" + "\n".join(sorted(req)) + "\n")
     (out / "integrations.json").write_text(json.dumps(sorted(seen), indent=2) + "\n")
@@ -206,9 +230,13 @@ def assemble(source, out):
         ha, = temp.glob("homeassistant-*.whl")
         requirements(ha, out)
     native = sorted(wheelhouse.glob("*.whl"))
-    pip_download(wheelhouse, "--find-links", str(wheelhouse), "--requirement",
-                 str(out / "requirements.txt"), "--constraint", str(out / "constraints.txt"),
-                 *map(str, native))
+    try:
+        pip_download(wheelhouse, "--find-links", str(wheelhouse), "--requirement",
+                     str(out / "requirements.txt"), "--constraint", str(out / "constraints.txt"),
+                     *map(str, native))
+    except subprocess.CalledProcessError:
+        diagnose(out)
+        raise
     audit(out)
     (out / "artifact-sources.json").write_text(json.dumps(GROUPS, indent=2) + "\n")
     # Freeze the complete offline wheelhouse, including all explicitly staged wheels.

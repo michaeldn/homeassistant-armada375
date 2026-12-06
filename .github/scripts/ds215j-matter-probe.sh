@@ -36,8 +36,10 @@ for path in [root / "bin/node-real", *(root / "lib").iterdir()]:
     assert header[:6] == b"\x7fELF\x01\x01" and struct.unpack_from("<H", header, 18)[0] == 40, path
     flags = struct.unpack_from("<I", header, 36)[0]
     assert not flags & 0x200, f"Soft-float ABI: {path}"
-    report = subprocess.check_output(["readelf", "-V", str(path)], text=True)
-    assert not re.search(r"\bGLIBC_\d", report), f"Unexpected glibc dependency: {path}"
+    report = subprocess.check_output(["readelf", "-d", str(path)], text=True)
+    # libgcc can define GLIBC_* compatibility symbol versions even on musl.
+    # A DT_NEEDED dependency on glibc or its loader is what we must reject.
+    assert not re.search(r"Shared library: \[(?:libc\.so\.6|ld-linux[^\]]*)\]", report), f"Unexpected glibc dependency: {path}"
 print("PASS: isolated ARMv7 musl ELF audit")
 PY
 armnode() {
