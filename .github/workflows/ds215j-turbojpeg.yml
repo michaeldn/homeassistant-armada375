@@ -1,0 +1,80 @@
+name: DS215j TurboJPEG runtime and Python wheel
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/ds215j-turbojpeg.yml']
+permissions:
+  contents: read
+jobs:
+  turbojpeg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned TurboJPEG source
+        run: |
+          git clone --depth 1 --branch 3.1.2 https://github.com/libjpeg-turbo/libjpeg-turbo.git ci-turbojpeg
+          git -C ci-turbojpeg rev-parse HEAD
+      - name: Cross-compile using DSM 7.1 ARMv7 hard-float toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 -v "$PWD:/spksrc" -w /spksrc \
+            --entrypoint /bin/bash ghcr.io/synocommunity/spksrc:latest \
+            -ec '
+              make setup
+              make -C toolchain/syno-armv7-7.1 extract
+              cc=$(find /spksrc/toolchain/syno-armv7-7.1/work -path "*/bin/arm-unknown-linux-gnueabi-gcc" -print -quit)
+              test -x "$cc"
+              cxx="${cc%gcc}g++"
+              cmake -S /spksrc/ci-turbojpeg -B /spksrc/ci-turbojpeg/build \
+                -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=armv7 \
+                -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" \
+                -DCMAKE_C_FLAGS="-march=armv7-a -mfpu=neon -mfloat-abi=hard" \
+                -DCMAKE_CXX_FLAGS="-march=armv7-a -mfpu=neon -mfloat-abi=hard" \
+                -DCMAKE_BUILD_TYPE=Release -DENABLE_SHARED=ON -DENABLE_STATIC=OFF \
+                -DWITH_SIMD=OFF -DWITH_TURBOJPEG=ON -DWITH_TOOLS=OFF \
+                -DWITH_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/spksrc/ci-turbojpeg/staged
+              cmake --build /spksrc/ci-turbojpeg/build --parallel 4
+              cmake --install /spksrc/ci-turbojpeg/build
+            '
+      - name: Collect Python wheel and validate runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p turbojpeg-output/{wheels,runtime-libs}
+          python3 -m pip wheel --no-deps --wheel-dir turbojpeg-output/wheels PyTurboJPEG==1.8.3
+          python3 - <<'PY'
+          import pathlib, re, shutil, struct, subprocess, zipfile
+          output = pathlib.Path("turbojpeg-output")
+          staged = pathlib.Path("ci-turbojpeg/staged")
+          libs = list(staged.rglob("libturbojpeg.so*"))
+          assert any(p.name == "libturbojpeg.so.0" for p in libs)
+          for path in libs:
+              if not path.is_file():
+                  continue
+              header = path.open("rb").read(52)
+              assert header[:6] == b"\x7fELF\x01\x01"
+              assert struct.unpack_from("<H", header, 18)[0] == 40
+              flags = struct.unpack_from("<I", header, 36)[0]
+              assert flags & 0x400 and not flags & 0x200
+              versions = subprocess.check_output(["readelf", "-V", str(path)], text=True)
+              assert all(tuple(map(int, v.split("."))) <= (2, 26) for v in re.findall(r"\bGLIBC_([0-9]+(?:\.[0-9]+)+)\b", versions))
+              shutil.copyfile(path, output / "runtime-libs" / path.name)
+              print("PASS", path.name)
+          wheels = list((output / "wheels").glob("*.whl"))
+          assert len(wheels) == 1
+          assert wheels[0].name.lower().startswith("pyturbojpeg-1.8.3-") and wheels[0].name.endswith("-none-any.whl")
+          with zipfile.ZipFile(wheels[0]) as z:
+              assert "turbojpeg.py" in z.namelist()
+          PY
+          (cd turbojpeg-output && find wheels runtime-libs -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ds215j-python314-turbojpeg
+          path: turbojpeg-output/
+          if-no-files-found: error
+          retention-days: 14
