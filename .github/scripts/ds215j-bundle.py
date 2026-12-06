@@ -153,7 +153,7 @@ def audit(root):
 
 def pip_download(out, *args):
     cmd = [sys.executable, "-m", "pip", "download", "--disable-pip-version-check",
-           "--only-binary=:all:", "--python-version", "3.14", "--implementation", "cp",
+           "--only-binary=:all:", "--python-version", "3.14.10", "--implementation", "cp",
            "--abi", "cp314", "--extra-index-url", "https://www.piwheels.org/simple",
            "--dest", str(out)]
     for platform in PLATFORMS:

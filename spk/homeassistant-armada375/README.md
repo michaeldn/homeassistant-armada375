@@ -10,8 +10,8 @@ a later release will need reproducible fresh builds and durable release assets.
 1. Resolve HA, standard/default integrations, IPP, Harmony, HomeKit, Apple TV,
    and Matter client dependencies to one offline ARMv7 wheelhouse. Verify
    artifact checksums and reject incompatible native binaries.
-2. Probe Node 22 ARMv6 hard-float (instruction-compatible with ARMv7) from the
-   Node unofficial-builds project, then test imports with ARM QEMU. This
+2. Probe Node 22 ARMv7 from signed Alpine Linux packages, with a private musl
+   loader and runtime libraries, then test imports with ARM QEMU. This
    is an experimental candidate, not a supported Synology Node distribution.
 3. Only if both jobs pass, assemble a single experimental SPK using spksrc.
    The SPK declares Python 3.14 as a DSM package dependency. The installer

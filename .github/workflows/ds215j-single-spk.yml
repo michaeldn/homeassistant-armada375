@@ -68,8 +68,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
       - name: Install ARM user-mode test environment
-        run: sudo apt-get update && sudo apt-get install -y qemu-user libc6-armhf-cross libstdc++6-armhf-cross
+        run: sudo apt-get update && sudo apt-get install -y qemu-user
       - name: Probe the ARM runtime and Matter.js imports
         shell: bash
         run: |
@@ -110,7 +113,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x matter-candidate/bin/node
+          chmod +x matter-candidate/bin/node matter-candidate/bin/node-real matter-candidate/lib/ld-musl-armhf.so.1
           docker run --rm --platform linux/amd64 -v "$PWD:/spksrc" -w /spksrc \
             --entrypoint /bin/bash ghcr.io/synocommunity/spksrc:latest \
             -ec 'make setup && make -C spk/homeassistant-armada375 arch-armv7-7.1' \
