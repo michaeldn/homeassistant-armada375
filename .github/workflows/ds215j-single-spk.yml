@@ -1,5 +1,5 @@
 name: DS215j single SPK candidate
-run-name: DS215j consolidated ARMv7 installation preflight
+run-name: DS215j consolidated ARMv7 installation with tested Matter runtime
 on:
   workflow_dispatch:
   push:
@@ -13,111 +13,59 @@ permissions:
   contents: read
   actions: read
 jobs:
-  wheelhouse:
-    name: Offline Home Assistant + Apple TV + Matter client
-    runs-on: ubuntu-latest
+  package:
+    name: Assemble DSM 7.1 SPK with NAS-tested Node runtime
+    runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14.10'
-      - name: Download known on-device-tested artifacts
+      - name: Download exact verified inputs
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install packaging
-          mkdir -p downloaded
-          python .github/scripts/ds215j-bundle.py --artifact-ids > artifact-ids.txt
-          while read -r group id; do
+          mkdir -p downloaded candidate matter-candidate
+          download() {
             curl --fail --silent --show-error --location --retry 2 \
               -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/$id/zip" \
-              -o "downloaded/$group.zip"
-          done < artifact-ids.txt
-      - name: Resolve and audit complete offline wheelhouse
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/$1/zip" \
+              -o "downloaded/$2.zip"
+            echo "$3  downloaded/$2.zip" | sha256sum -c -
+          }
+          # Original successfully assembled SPK's complete offline wheelhouse and JS tree.
+          download 16000665067 wheelhouse 5e15b78c89159242d110346dfe826fdf77c5a2df8d9057b995222d662acd8613
+          download 15999472793 matter 686fe90761c6218d5689ebb55539176f775a53e757668a169c0207eea3b22058
+          # Patched glibc Node 22.23.5, verified on Michael's physical DS215j.
+          download 16017487943 node 1cd2e337d7fafc41d3da9a786e4f7aada23cea74d8690bf0843a61c4276c9041
+          unzip -q downloaded/wheelhouse.zip -d candidate
+          unzip -q downloaded/matter.zip 'matter/*' -d matter-candidate
+          unzip -q downloaded/node.zip -d downloaded
+          tar -xzf downloaded/ds215j-node22-dsm-clock-probe.tar.gz -C matter-candidate
+          (cd matter-candidate; sha256sum -c SHA256SUMS)
+          test -f candidate/install-lock.txt
+          test -f matter-candidate/matter/node_modules/matter-server/dist/esm/bin.js
+          chmod +x matter-candidate/bin/node matter-candidate/bin/node-real matter-candidate/lib/ld-linux-armhf.so.3
+      - name: Verify ARM runtime and Matter versions
         shell: bash
         run: |
           set -euo pipefail
-          python .github/scripts/ds215j-bundle.py --source downloaded --out candidate 2>&1 | tee bundle-build.log
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ds215j-offline-wheelhouse-candidate
-          path: candidate/
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ds215j-single-spk-wheelhouse-log
-          path: bundle-build.log
-          if-no-files-found: warn
-  matter:
-    name: Native Node 22 / Matter.js ABI probe
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm
-      - name: Install ARM user-mode test environment
-        run: sudo apt-get update && sudo apt-get install -y qemu-user
-      - name: Probe the ARM runtime and Matter.js imports
-        shell: bash
-        run: |
-          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y qemu-user
           bash .github/scripts/ds215j-matter-probe.sh matter-candidate 2>&1 | tee matter-probe.log
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ds215j-matter-runtime-experimental
-          path: matter-candidate/
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ds215j-matter-abi-log
-          path: |
-            matter-probe.log
-            matter-candidate/node-elf.txt
-          if-no-files-found: warn
-  package:
-    name: Assemble one experimental DSM 7.1 SPK
-    needs: [wheelhouse, matter]
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: ds215j-offline-wheelhouse-candidate
-          path: candidate
-      - uses: actions/download-artifact@v4
-        with:
-          name: ds215j-matter-runtime-experimental
-          path: matter-candidate
+          python3 -m py_compile spk/homeassistant-armada375/src/run-services.py
+          bash -n spk/homeassistant-armada375/src/service-setup.sh
       - name: Package verified build inputs
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x matter-candidate/bin/node matter-candidate/bin/node-real matter-candidate/lib/ld-musl-armhf.so.1
           docker run --rm --platform linux/amd64 -v "$PWD:/spksrc" -w /spksrc \
             --entrypoint /bin/bash ghcr.io/synocommunity/spksrc:latest \
             -ec 'make setup && make -C spk/homeassistant-armada375 arch-armv7-7.1' \
             2>&1 | tee spk-build.log
+          test -n "$(find packages -name 'homeassistant-armada375*.spk' -print -quit)"
       - uses: actions/upload-artifact@v4
         with:
           name: homeassistant-armada375-experimental-spk
@@ -128,5 +76,7 @@ jobs:
         if: always()
         with:
           name: ds215j-single-spk-package-log
-          path: spk-build.log
+          path: |
+            spk-build.log
+            matter-probe.log
           if-no-files-found: warn

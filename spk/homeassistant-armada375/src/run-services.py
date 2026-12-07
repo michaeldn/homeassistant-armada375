@@ -40,19 +40,29 @@ def port_busy(port):
         s.settimeout(.25)
         return s.connect_ex(("127.0.0.1", port)) == 0
 
+def stop_child(child):
+    if child is not None and child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
+
 def main():
     if "--check" in sys.argv:
         check()
         return 0
-    if port_busy(8123) or port_busy(5580):
-        print("Port 8123 or 5580 already occupied; stop the old service explicitly before migration.", flush=True)
+    if port_busy(8123):
+        print("Port 8123 already occupied; stop the old HA service explicitly.", flush=True)
         return 1
     conf = VAR / "config"
     fabric = VAR / "matter"
     conf.mkdir(parents=True, exist_ok=True)
     fabric.mkdir(parents=True, exist_ok=True)
     os.chmod(fabric, 0o700)
-    children = []
+    ha = matter = None
     stop = False
     def request_stop(*_):
         nonlocal stop
@@ -60,39 +70,44 @@ def main():
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, request_stop)
     try:
-        matter = subprocess.Popen([NODE, "--max-old-space-size=128", ENTRY,
-            "--storage-path", str(fabric), "--port", "5580", "--listen-address", "127.0.0.1",
-            "--disable-dashboard", "--ble-proxy"], env=BASE_ENV)
-        children.append(matter)
-        deadline = time.monotonic() + 90
-        while not stop and not port_busy(5580) and matter.poll() is None and time.monotonic() < deadline:
-            time.sleep(1)
-        if stop:
-            return 0
-        if matter.poll() is not None or not port_busy(5580):
-            print("Matter server failed readiness check. Not starting combined service.", flush=True)
-            return 1
-        print("Matter listening on ws://127.0.0.1:5580/ws", flush=True)
+        # Start HA independently of Matter; a Matter failure must not take HA down.
         ha = subprocess.Popen([PYTHON, "-m", "homeassistant", "--config", str(conf)], env=HA_ENV)
-        children.append(ha)
+        next_attempt = time.monotonic()
+        deadline = None
+        ready = False
         while not stop:
             if ha.poll() is not None:
                 return ha.returncode or 1
-            if matter.poll() is not None:
-                print("Matter stopped unexpectedly; stopping combined service.", flush=True)
-                return 1
+            now = time.monotonic()
+            if matter is not None:
+                if matter.poll() is not None or (not ready and now >= deadline):
+                    print("Matter exited or failed readiness; HA remains running; retry in 120s.", flush=True)
+                    stop_child(matter)
+                    matter = None
+                    next_attempt = now + 120
+                elif not ready and port_busy(5580):
+                    ready = True
+                    print("Matter listening on ws://127.0.0.1:5580/ws", flush=True)
+            elif now >= next_attempt and port_busy(8123):
+                if port_busy(5580):
+                    print("Port 5580 is occupied; HA remains running; retry in 120s.", flush=True)
+                    next_attempt = now + 120
+                else:
+                    try:
+                        matter = subprocess.Popen([NODE, "--max-old-space-size=128", ENTRY,
+                            "--storage-path", str(fabric), "--port", "5580", "--listen-address", "127.0.0.1",
+                            "--disable-dashboard", "--disable-ota", "--ble-proxy"], env=BASE_ENV)
+                        ready = False
+                        deadline = now + 120
+                    except OSError as exc:
+                        print(f"Matter launch failed: {exc}; HA remains running.", flush=True)
+                        next_attempt = now + 120
             time.sleep(1)
         return 0
     finally:
-        for child in reversed(children):
-            if child.poll() is None:
-                child.terminate()
-        for child in children:
-            try:
-                child.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
+        stop_child(matter)
+        stop_child(ha)
+
 
 if __name__ == "__main__":
     sys.exit(main())

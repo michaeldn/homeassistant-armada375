@@ -1,6 +1,6 @@
 SPK_NAME = homeassistant-armada375
 SPK_VERS = 2026.11.3
-SPK_REV = 1
+SPK_REV = 2
 SPK_ICON = ../homeassistant/src/homeassistant.png
 
 # Only the Armada375 target is declared by the experimental package.
@@ -14,7 +14,7 @@ DESCRIPTION = Experimental native Home Assistant Core with Apple TV and Matter f
 DISPLAY_NAME = Home Assistant Armada375
 HOMEPAGE = https://github.com/michaeldn/homeassistant-armada375
 LICENSE = Apache 2.0
-CHANGELOG = Experimental candidate. On-device validation required.
+CHANGELOG = DS215j-tested private Node runtime; Matter starts independently of Home Assistant. Commissioning and upgrade validation required.
 STARTABLE = yes
 SERVICE_USER = auto
 SERVICE_SETUP = src/service-setup.sh
