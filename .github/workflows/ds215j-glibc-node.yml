@@ -51,8 +51,11 @@ jobs:
           mkdir glibc-build glibc-install
           # Use Bullseye's matching GCC/binutils to avoid Ubuntu BFD ARM linker assertion.
           if ! docker run --rm --pull=always --platform linux/amd64 -v "$PWD:$PWD" -w "$PWD" debian:bullseye-slim bash -euc '
-            apt-get update
-            apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf linux-libc-dev-armhf-cross libc6-dev-armhf-cross gawk bison gettext texinfo make python3 file
+            # Bullseye LTS has ended; use its retained main archive for build tools only.
+            echo "deb http://deb.debian.org/debian bullseye main" > /etc/apt/sources.list
+            rm -rf /var/lib/apt/lists/*
+            apt-get -o Dir::Etc::sourceparts=- update
+            apt-get -o Dir::Etc::sourceparts=- install -y --no-install-recommends gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf linux-libc-dev-armhf-cross libc6-dev-armhf-cross gawk bison gettext texinfo make python3 file
             arm-linux-gnueabihf-ld --version
             cd glibc-build
             CC=arm-linux-gnueabihf-gcc CXX=arm-linux-gnueabihf-g++ ../glibc-2.31/configure --prefix=/usr --host=arm-linux-gnueabihf --build=x86_64-linux-gnu --with-headers=/usr/arm-linux-gnueabihf/include --enable-kernel=3.2.0 --disable-werror
