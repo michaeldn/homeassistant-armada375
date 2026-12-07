@@ -98,7 +98,7 @@ def main():
                             "--storage-path", str(fabric), "--port", "5580", "--listen-address", "127.0.0.1",
                             "--disable-dashboard", "--disable-ota", "--ble-proxy"], env=BASE_ENV)
                         ready = False
-                        deadline = now + 120
+                        deadline = now + 900
                     except OSError as exc:
                         print(f"Matter launch failed: {exc}; HA remains running.", flush=True)
                         next_attempt = now + 120
