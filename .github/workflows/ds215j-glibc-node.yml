@@ -49,7 +49,14 @@ jobs:
           # Omit time64 syscall identifiers on the legacy DSM ARM kernel.
           sed -i -E '/^#define __NR_.* (40[3-9]|41[0-9]|42[0-2])$/d' "$header"
           mkdir glibc-build glibc-install
-          (cd glibc-build; CC=arm-linux-gnueabihf-gcc CXX=arm-linux-gnueabihf-g++ "$src/configure" --prefix=/usr --host=arm-linux-gnueabihf --build=x86_64-linux-gnu --with-headers=/usr/arm-linux-gnueabihf/include --enable-kernel=3.2.0 --disable-werror; make -j"$(nproc)"; make install install_root="$PWD/../glibc-install")
+          if ! (cd glibc-build; CC=arm-linux-gnueabihf-gcc CXX=arm-linux-gnueabihf-g++ "$src/configure" --prefix=/usr --host=arm-linux-gnueabihf --build=x86_64-linux-gnu --with-headers=/usr/arm-linux-gnueabihf/include --enable-kernel=3.2.0 --disable-werror; make -j"$(nproc)"; make install install_root="$PWD/../glibc-install") > glibc-build.log 2>&1; then
+            echo "::group::Compiler errors"
+            grep -nE "error:|undefined reference|No rule to make|Error [0-9]+|fatal error" glibc-build.log | head -100 || true
+            echo "::endgroup::"
+            tail -20 glibc-build.log | cut -c1-500
+            exit 2
+          fi
+          tail -10 glibc-build.log | cut -c1-500
           for lib in ld-linux-armhf.so.3 libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libnss_files.so.2 libnss_dns.so.2 libresolv.so.2 libutil.so.1; do
             file=$(find glibc-install -name "$lib" -print -quit)
             test -n "$file"
@@ -87,3 +94,11 @@ jobs:
           path: ds215j-node22-dsm-clock-probe.tar.gz
           if-no-files-found: error
           retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: glibc-build-log
+          path: glibc-build.log
+          if-no-files-found: ignore
+          retention-days: 7
