@@ -49,9 +49,18 @@ jobs:
           # Omit time64 syscall identifiers on the legacy DSM ARM kernel.
           sed -i -E '/^#define __NR_.* (40[3-9]|41[0-9]|42[0-2])$/d' "$header"
           mkdir glibc-build glibc-install
-          if ! (cd glibc-build; CC=arm-linux-gnueabihf-gcc CXX=arm-linux-gnueabihf-g++ "$src/configure" --prefix=/usr --host=arm-linux-gnueabihf --build=x86_64-linux-gnu --with-headers=/usr/arm-linux-gnueabihf/include --enable-kernel=3.2.0 --disable-werror; make -j"$(nproc)"; make install install_root="$PWD/../glibc-install") > glibc-build.log 2>&1; then
+          # Use Bullseye's matching GCC/binutils to avoid Ubuntu BFD ARM linker assertion.
+          if ! docker run --rm --pull=always --platform linux/amd64 -v "$PWD:$PWD" -w "$PWD" debian:bullseye-slim bash -euc '
+            apt-get update
+            apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf linux-libc-dev-armhf-cross libc6-dev-armhf-cross gawk bison gettext texinfo make python3 file
+            arm-linux-gnueabihf-ld --version
+            cd glibc-build
+            CC=arm-linux-gnueabihf-gcc CXX=arm-linux-gnueabihf-g++ ../glibc-2.31/configure --prefix=/usr --host=arm-linux-gnueabihf --build=x86_64-linux-gnu --with-headers=/usr/arm-linux-gnueabihf/include --enable-kernel=3.2.0 --disable-werror
+            make -j"$(nproc)"
+            make install install_root="$PWD/../glibc-install"
+          ' > glibc-build.log 2>&1; then
             echo "::group::Compiler errors"
-            grep -nE "error:|undefined reference|No rule to make|Error [0-9]+|fatal error" glibc-build.log | head -100 || true
+            grep -nE "error:|undefined reference|No rule to make|Error [0-9]+|fatal error|assertion fail|cannot find" glibc-build.log | head -100 || true
             echo "::endgroup::"
             tail -20 glibc-build.log | cut -c1-500
             exit 2
