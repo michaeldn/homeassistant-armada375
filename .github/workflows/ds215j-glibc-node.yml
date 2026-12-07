@@ -63,8 +63,10 @@ jobs:
             arm-linux-gnueabihf-ld --version
             cd glibc-build
             CC=arm-linux-gnueabihf-gcc CXX=arm-linux-gnueabihf-g++ ../glibc-2.31/configure --prefix=/usr --host=arm-linux-gnueabihf --build=x86_64-linux-gnu --with-headers=/usr/arm-linux-gnueabihf/include --enable-kernel=3.2.0 --disable-werror
-            make -j"$(nproc)"
-            make install install_root="$PWD/../glibc-install"
+            # Debian removes the GNU libc manual from its source package.
+            # Match Debian packaging: skip documentation in both build and install.
+            make -j"$(nproc)" MAKEINFO=:
+            make install MAKEINFO=: install_root="$PWD/../glibc-install"
           ' > glibc-build.log 2>&1; then
             echo "::group::Compiler errors"
             grep -nE "error:|undefined reference|No rule to make|Error [0-9]+|fatal error|assertion fail|cannot find" glibc-build.log | head -100 || true
